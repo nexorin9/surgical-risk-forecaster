@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>术中风险时序预警 - {{ patient_id }}</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1/dist/chartjs-plugin-annotation.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-export@1.0.1/src/index.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background: #f5f7fa;
+            padding: 20px;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        .header {
+            background: linear-gradient(135deg, #1a365d 0%, #2c5282 100%);
+            color: white;
+            padding: 24px 32px;
+            border-radius: 12px;
+            margin-bottom: 24px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+        .header h1 {
+            font-size: 24px;
+            font-weight: 600;
+            margin-bottom: 12px;
+        }
+        .patient-info {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 24px;
+            font-size: 14px;
+        }
+        .patient-info-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .patient-info-label {
+            color: rgba(255,255,255,0.7);
+        }
+        .patient-info-value {
+            font-weight: 500;
+        }
+        .risk-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        .risk-low { background: #48bb78; color: white; }
+        .risk-medium { background: #ecc94b; color: #1a365d; }
+        .risk-high { background: #ed8936; color: white; }
+        .risk-critical { background: #e53e3e; color: white; }
+
+        .charts-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 20px;
+        }
+        @media (max-width: 1024px) {
+            .charts-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        .chart-card {
+            background: white;
+            border-radius: 12px;
+            padding: 20px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+        }
+        .chart-card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid #e2e8f0;
+        }
+        .chart-title {
+            font-size: 16px;
+            font-weight: 600;
+            color: #2d3748;
+        }
+        .chart-subtitle {
+            font-size: 12px;
+            color: #718096;
+            margin-top: 2px;
+        }
+        .vital-badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+        .vital-hr { background: #fed7d7; color: #c53030; }
+        .vital-bp { background: #feebc8; color: #c05621; }
+        .vital-spo2 { background: #c6f6d5; color: #276749; }
+        .vital-temp { background: #e9d8fd; color: #6b46c1; }
+
+        .chart-container {
+            position: relative;
+            height: 220px;
+        }
+
+        .anomaly-legend {
+            margin-top: 24px;
+            background: white;
+            border-radius: 12px;
+            padding: 20px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+        }
+        .anomaly-legend h3 {
+            font-size: 16px;
+            color: #2d3748;
+            margin-bottom: 16px;
+        }
+        .anomaly-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        .anomaly-table th,
+        .anomaly-table td {
+            padding: 10px 12px;
+            text-align: left;
+            border-bottom: 1px solid #e2e8f0;
+            font-size: 13px;
+        }
+        .anomaly-table th {
+            background: #f7fafc;
+            font-weight: 600;
+            color: #4a5568;
+        }
+        .anomaly-table tr:hover {
+            background: #f7fafc;
+        }
+        .anomaly-type-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        .type-slope { background: #fed7d7; color: #c53030; }
+        .type-oscillation { background: #feebc8; color: #c05621; }
+        .type-sudden_drop { background: #c6f6d5; color: #276749; }
+        .type-drift { background: #e9d8fd; color: #6b46c1; }
+        .type-combined { background: #bee3f8; color: #2b6cb0; }
+
+        .severity-bar {
+            display: inline-block;
+            width: 60px;
+            height: 6px;
+            background: #e2e8f0;
+            border-radius: 3px;
+            overflow: hidden;
+            vertical-align: middle;
+            margin-right: 8px;
+        }
+        .severity-fill {
+            height: 100%;
+            border-radius: 3px;
+            transition: width 0.3s;
+        }
+        .severity-low { background: #48bb78; }
+        .severity-medium { background: #ecc94b; }
+        .severity-high { background: #ed8936; }
+        .severity-critical { background: #e53e3e; }
+
+        .export-btn {
+            background: #2c5282;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            font-size: 14px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .export-btn:hover {
+            background: #1a365d;
+        }
+
+        /* Modal styles */
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.5);
+        }
+        .modal-content {
+            background: white;
+            margin: 10% auto;
+            padding: 24px;
+            border-radius: 12px;
+            max-width: 500px;
+            width: 90%;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+        }
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+        .modal-title {
+            font-size: 18px;
+            font-weight: 600;
+            color: #2d3748;
+        }
+        .modal-close {
+            font-size: 24px;
+            cursor: pointer;
+            color: #718096;
+        }
+        .modal-close:hover {
+            color: #2d3748;
+        }
+        .modal-body {
+            font-size: 14px;
+            color: #4a5568;
+            line-height: 1.6;
+        }
+        .modal-detail {
+            margin: 8px 0;
+            display: flex;
+            gap: 8px;
+        }
+        .modal-label {
+            font-weight: 600;
+            color: #2d3748;
+            min-width: 80px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 16px;">
+                <div>
+                    <h1>术中风险时序预警系统</h1>
+                    <div class="patient-info" style="margin-top: 8px;">
+                        <div class="patient-info-item">
+                            <span class="patient-info-label">住院号：</span>
+                            <span class="patient-info-value">{{ patient_id }}</span>
+                        </div>
+                        <div class="patient-info-item">
+                            <span class="patient-info-label">手术：</span>
+                            <span class="patient-info-value">{{ surgery_type }}</span>
+                        </div>
+                        <div class="patient-info-item">
+                            <span class="patient-info-label">麻醉：</span>
+                            <span class="patient-info-value">{{ anesthesia_method }}</span>
+                        </div>
+                        <div class="patient-info-item">
+                            <span class="patient-info-label">BMI：</span>
+                            <span class="patient-info-value">{{ "%.1f"|format(bmi) }}</span>
+                        </div>
+                        {% if comorbidities %}
+                        <div class="patient-info-item">
+                            <span class="patient-info-label">基础疾病：</span>
+                            <span class="patient-info-value">{{ comorbidities }}</span>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+                <div style="text-align: right;">
+                    <div style="margin-bottom: 8px;">
+                        <span class="risk-badge risk-{{ risk_level }}">{{ risk_level_cn }}</span>
+                    </div>
+                    <div style="font-size: 24px; font-weight: 700; color: white;">
+                        {{ "%.0f"|format(overall_score) }} <span style="font-size: 14px; font-weight: 400;">分</span>
+                    </div>
+                    <div style="font-size: 12px; color: rgba(255,255,255,0.7);">综合风险评分</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="charts-grid">
+            <div class="chart-card">
+                <div class="chart-card-header">
+                    <div>
+                        <div class="chart-title">心率 (HR)</div>
+                        <div class="chart-subtitle">正常范围 60-100 bpm</div>
+                    </div>
+                    <span class="vital-badge vital-hr">BPM</span>
+                </div>
+                <div class="chart-container">
+                    <canvas id="chart-hr"></canvas>
+                </div>
+            </div>
+
+            <div class="chart-card">
+                <div class="chart-card-header">
+                    <div>
+                        <div class="chart-title">收缩压 (SAP)</div>
+                        <div class="chart-subtitle">正常范围 90-140 mmHg</div>
+                    </div>
+                    <span class="vital-badge vital-bp">mmHg</span>
+                </div>
+                <div class="chart-container">
+                    <canvas id="chart-bp"></canvas>
+                </div>
+            </div>
+
+            <div class="chart-card">
+                <div class="chart-card-header">
+                    <div>
+                        <div class="chart-title">血氧饱和度 (SpO₂)</div>
+                        <div class="chart-subtitle">正常范围 95-100%</div>
+                    </div>
+                    <span class="vital-badge vital-spo2">%</span>
+                </div>
+                <div class="chart-container">
+                    <canvas id="chart-spo2"></canvas>
+                </div>
+            </div>
+
+            <div class="chart-card">
+                <div class="chart-card-header">
+                    <div>
+                        <div class="chart-title">体温 (Temp)</div>
+                        <div class="chart-subtitle">正常范围 36-37°C</div>
+                    </div>
+                    <span class="vital-badge vital-temp">°C</span>
+                </div>
+                <div class="chart-container">
+                    <canvas id="chart-temp"></canvas>
+                </div>
+            </div>
+        </div>
+
+        {% if anomaly_events and anomaly_events|length > 0 %}
+        <div class="anomaly-legend">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+                <h3>异常事件列表 ({{ anomaly_events|length }} 项)</h3>
+                <button class="export-btn" onclick="exportToPNG()">导出 PNG</button>
+            </div>
+            <table class="anomaly-table">
+                <thead>
+                    <tr>
+                        <th>时间</th>
+                        <th>指标</th>
+                        <th>异常类型</th>
+                        <th>严重程度</th>
+                        <th>描述</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for event in anomaly_events %}
+                    <tr onclick="showAnomalyDetail({{ loop.index0 }})" style="cursor: pointer;">
+                        <td>{{ event.start_time }}</td>
+                        <td>{{ event.vital_type_cn }}</td>
+                        <td><span class="anomaly-type-badge type-{{ event.anomaly_type }}">{{ event.anomaly_type_cn }}</span></td>
+                        <td>
+                            <span class="severity-bar">
+                                <span class="severity-fill severity-{{ event.severity_level }}" style="width: {{ event.severity_score * 10 }}%;"></span>
+                            </span>
+                            {{ "%.1f"|format(event.severity_score) }}/10
+                        </td>
+                        <td>{{ event.description }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Modal for anomaly detail -->
+    <div id="anomalyModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span class="modal-title">异常详情</span>
+                <span class="modal-close" onclick="closeModal()">&times;</span>
+            </div>
+            <div class="modal-body" id="modalBody"></div>
+        </div>
+    </div>
+
+    <script>
+        // Data passed from Jinja2
+        const vitalSignals = {{ vital_signals | tojson | safe }};
+        const anomalyEvents = {{ (anomaly_events if anomaly_events else []) | tojson | safe }};
+        const ewmaLimits = {{ (ewma_limits if ewma_limits else {}) | tojson | safe }};
+
+        // Helper function to format time
+        function formatTime(timestamp) {
+            const date = new Date(timestamp);
+            return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        }
+
+        // Extract labels and data for charts
+        const labels = vitalSignals.map(v => formatTime(v.timestamp));
+        const hrData = vitalSignals.map(v => v.heart_rate);
+        const bpData = vitalSignals.map(v => v.blood_pressure_systolic);
+        const spo2Data = vitalSignals.map(v => v.oxygen_saturation);
+        const tempData = vitalSignals.map(v => v.temperature);
+
+        // Anomaly markers for each vital sign
+        function getAnomalyPoints(vitalType) {
+            const points = [];
+            anomalyEvents.forEach((event, idx) => {
+                if (event.vital_type === vitalType) {
+                    const idx = vitalSignals.findIndex(v => formatTime(v.timestamp) === formatTime(event.start_time));
+                    if (idx !== -1) {
+                        points.push({ x: idx, y: vitalSignals[idx][getVitalKey(vitalType)], idx: idx });
+                    }
+                }
+            });
+            return points;
+        }
+
+        function getVitalKey(vitalType) {
+            const mapping = {
+                'heart_rate': 'heart_rate',
+                'blood_pressure_systolic': 'blood_pressure_systolic',
+                'oxygen_saturation': 'oxygen_saturation',
+                'temperature': 'temperature'
+            };
+            return mapping[vitalType] || vitalType;
+        }
+
+        // Common chart options
+        const commonOptions = {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: {
+                mode: 'index',
+                intersect: false,
+            },
+            plugins: {
+                legend: {
+                    display: false
+                },
+                tooltip: {
+                    backgroundColor: 'rgba(0,0,0,0.8)',
+                    titleColor: '#fff',
+                    bodyColor: '#fff',
+                    padding: 12,
+                    cornerRadius: 8,
+                    displayColors: false,
+                    callbacks: {
+                        title: function(context) {
+                            return vitalSignals[context[0].dataIndex].timestamp;
+                        },
+                        label: function(context) {
+                            const idx = context.dataIndex;
+                            const vital = vitalSignals[idx];
+                            return [
+                                '心率: ' + vital.heart_rate + ' bpm',
+                                '血压: ' + vital.blood_pressure_systolic + '/' + vital.blood_pressure_diastolic + ' mmHg',
+                                '血氧: ' + vital.oxygen_saturation + '%',
+                                '体温: ' + vital.temperature + ' °C'
+                            ];
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    grid: {
+                        color: 'rgba(0,0,0,0.05)'
+                    },
+                    ticks: {
+                        maxTicksLimit: 12,
+                        font: { size: 11 }
+                    }
+                },
+                y: {
+                    grid: {
+                        color: 'rgba(0,0,0,0.05)'
+                    },
+                    ticks: {
+                        font: { size: 11 }
+                    }
+                }
+            }
+        };
+
+        // Create annotation for control limits (abnormal zone background)
+        function getAnnotations(vitalType, data) {
+            const limits = ewmaLimits[vitalType];
+            if (!limits) return {};
+
+            const annotations = {};
+            if (limits.ucl !== undefined && limits.lcl !== undefined) {
+                annotations.upperZone = {
+                    type: 'box',
+                    yMin: limits.ucl,
+                    yMax: Math.max(...data) * 1.1,
+                    backgroundColor: 'rgba(229, 62, 62, 0.1)',
+                    borderWidth: 0,
+                    label: {
+                        display: true,
+                        content: '异常上限',
+                        position: 'end'
+                    }
+                };
+                annotations.lowerZone = {
+                    type: 'box',
+                    yMin: Math.min(...data) * 0.9,
+                    yMax: limits.lcl,
+                    backgroundColor: 'rgba(229, 62, 62, 0.1)',
+                    borderWidth: 0
+                };
+                annotations.uclLine = {
+                    type: 'line',
+                    yMin: limits.ucl,
+                    yMax: limits.ucl,
+                    borderColor: 'rgba(229, 62, 62, 0.5)',
+                    borderWidth: 1,
+                    borderDash: [5, 5],
+                    label: {
+                        display: true,
+                        content: 'UCL: ' + limits.ucl.toFixed(1),
+                        position: 'end'
+                    }
+                };
+                annotations.lclLine = {
+                    type: 'line',
+                    yMin: limits.lcl,
+                    yMax: limits.lcl,
+                    borderColor: 'rgba(229, 62, 62, 0.5)',
+                    borderWidth: 1,
+                    borderDash: [5, 5],
+                    label: {
+                        display: true,
+                        content: 'LCL: ' + limits.lcl.toFixed(1),
+                        position: 'end'
+                    }
+                };
+            }
+            return annotations;
+        }
+
+        // Anomaly point styling
+        function getAnomalyPointStyles(vitalType) {
+            return {
+                radius: 6,
+                backgroundColor: '#e53e3e',
+                borderColor: '#fff',
+                borderWidth: 2,
+                hoverRadius: 8,
+                hoverBackgroundColor: '#c53030'
+            };
+        }
+
+        // Heart Rate Chart
+        new Chart(document.getElementById('chart-hr'), {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: '心率',
+                    data: hrData,
+                    borderColor: '#e53e3e',
+                    backgroundColor: 'rgba(229, 62, 62, 0.1)',
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 6,
+                    fill: true,
+                    tension: 0.3
+                }]
+            },
+            options: {
+                ...commonOptions,
+                plugins: {
+                    ...commonOptions.plugins,
+                    annotation: {
+                        annotations: getAnnotations('heart_rate', hrData)
+                    }
+                },
+                scales: {
+                    ...commonOptions.scales,
+                    y: {
+                        ...commonOptions.scales.y,
+                        min: Math.min(...hrData) * 0.8,
+                        max: Math.max(...hrData) * 1.2
+                    }
+                }
+            }
+        });
+
+        // Blood Pressure Chart
+        new Chart(document.getElementById('chart-bp'), {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: '收缩压',
+                    data: bpData,
+                    borderColor: '#dd6b20',
+                    backgroundColor: 'rgba(221, 107, 32, 0.1)',
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 6,
+                    fill: true,
+                    tension: 0.3
+                }]
+            },
+            options: {
+                ...commonOptions,
+                plugins: {
+                    ...commonOptions.plugins,
+                    annotation: {
+                        annotations: getAnnotations('blood_pressure_systolic', bpData)
+                    }
+                },
+                scales: {
+                    ...commonOptions.scales,
+                    y: {
+                        ...commonOptions.scales.y,
+                        min: Math.min(...bpData) * 0.8,
+                        max: Math.max(...bpData) * 1.2
+                    }
+                }
+            }
+        });
+
+        // SpO2 Chart
+        new Chart(document.getElementById('chart-spo2'), {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: '血氧饱和度',
+                    data: spo2Data,
+                    borderColor: '#38a169',
+                    backgroundColor: 'rgba(56, 161, 105, 0.1)',
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 6,
+                    fill: true,
+                    tension: 0.3
+                }]
+            },
+            options: {
+                ...commonOptions,
+                plugins: {
+                    ...commonOptions.plugins,
+                    annotation: {
+                        annotations: getAnnotations('oxygen_saturation', spo2Data)
+                    }
+                },
+                scales: {
+                    ...commonOptions.scales,
+                    y: {
+                        ...commonOptions.scales.y,
+                        min: Math.min(...spo2Data) * 0.95,
+                        max: 100
+                    }
+                }
+            }
+        });
+
+        // Temperature Chart
+        new Chart(document.getElementById('chart-temp'), {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: '体温',
+                    data: tempData,
+                    borderColor: '#805ad5',
+                    backgroundColor: 'rgba(128, 90, 213, 0.1)',
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 6,
+                    fill: true,
+                    tension: 0.3
+                }]
+            },
+            options: {
+                ...commonOptions,
+                plugins: {
+                    ...commonOptions.plugins,
+                    annotation: {
+                        annotations: getAnnotations('temperature', tempData)
+                    }
+                },
+                scales: {
+                    ...commonOptions.scales,
+                    y: {
+                        ...commonOptions.scales.y,
+                        min: Math.min(...tempData) - 0.5,
+                        max: Math.max(...tempData) + 0.5
+                    }
+                }
+            }
+        });
+
+        // Modal functions
+        function showAnomalyDetail(idx) {
+            const event = anomalyEvents[idx];
+            const modal = document.getElementById('anomalyModal');
+            const modalBody = document.getElementById('modalBody');
+
+            let detailsHtml = `
+                <div class="modal-detail"><span class="modal-label">发生时间：</span>${event.start_time}</div>
+                <div class="modal-detail"><span class="modal-label">生命体征：</span>${event.vital_type_cn}</div>
+                <div class="modal-detail"><span class="modal-label">异常类型：</span><span class="anomaly-type-badge type-${event.anomaly_type}">${event.anomaly_type_cn}</span></div>
+                <div class="modal-detail"><span class="modal-label">严重程度：</span>${event.severity_score}/10 (${event.severity_level_cn})</div>
+                <div class="modal-detail"><span class="modal-label">详细描述：</span></div>
+                <div style="margin-top: 8px; padding: 12px; background: #f7fafc; border-radius: 8px;">${event.description}</div>
+            `;
+
+            if (event.details) {
+                detailsHtml += '<div style="margin-top: 16px;"><strong>原始数据：</strong>';
+                detailsHtml += '<div style="margin-top: 8px; font-family: monospace; font-size: 12px;">';
+                for (const [key, value] of Object.entries(event.details)) {
+                    detailsHtml += `<div>${key}: ${JSON.stringify(value)}</div>`;
+                }
+                detailsHtml += '</div></div>';
+            }
+
+            modalBody.innerHTML = detailsHtml;
+            modal.style.display = 'block';
+        }
+
+        function closeModal() {
+            document.getElementById('anomalyModal').style.display = 'none';
+        }
+
+        // Close modal when clicking outside
+        window.onclick = function(event) {
+            const modal = document.getElementById('anomalyModal');
+            if (event.target === modal) {
+                modal.style.display = 'none';
+            }
+        };
+
+        // Export to PNG
+        function exportToPNG() {
+            const charts = document.querySelectorAll('canvas');
+            const promises = [];
+
+            charts.forEach((canvas, index) => {
+                promises.push(
+                    new Promise((resolve) => {
+                        canvas.toBlob((blob) => {
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `vital_chart_${index + 1}.png`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            resolve();
+                        });
+                    })
+                );
+            });
+
+            Promise.all(promises).then(() => {
+                console.log('All charts exported');
+            });
+        }
+    </script>
+</body>
+</html>
